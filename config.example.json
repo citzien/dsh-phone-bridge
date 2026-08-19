@@ -1,0 +1,21 @@
+{
+  "dsh": {
+    "baseUrl": "http://127.0.0.1:3080",
+    "timeoutMs": 10000
+  },
+  "web": {
+    "host": "0.0.0.0",
+    "port": 3377,
+    "publicBaseUrl": "",
+    "accessKey": ""
+  },
+  "push": {
+    "enabled": true,
+    "channel": "ntfy",
+    "ntfy": { "url": "https://ntfy.sh", "topic": "" },
+    "bark": { "url": "" },
+    "serverchan": { "sendKey": "" },
+    "wecom": { "webhookUrl": "" }
+  },
+  "ttlMinutes": 1440
+}

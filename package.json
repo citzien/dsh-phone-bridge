@@ -1,0 +1,12 @@
+{
+  "name": "dsh-phone-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "把 DSH 的审批/提问推送到手机，并在手机上完成一键批准/选择（零 npm 依赖，Node >= 18）",
+  "bin": { "dsh-phone-bridge": "bridge.mjs" },
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node bridge.mjs"
+  }
+}
