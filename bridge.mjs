@@ -210,58 +210,82 @@ function summaryOf(item) {
   return `${head}${more}：${q?.question ?? ''}`.slice(0, 120);
 }
 
+/** 解析启用的推送通道列表：优先 push.channels 数组，回退到单值 push.channel，最后默认 ntfy。 */
+function enabledChannels() {
+  if (Array.isArray(cfg.push.channels) && cfg.push.channels.length > 0) return cfg.push.channels;
+  if (cfg.push.channel) return [cfg.push.channel];
+  return ['ntfy'];
+}
+
 async function pushItem(item) {
   if (cfg.push.enabled !== true) return;
   const click = decisionUrl(item);
   const title = item.kind === 'approval' ? '🔔 DSH 需要批准' : '❓ DSH 需要选择';
   const message = summaryOf(item);
-  try {
-    await pushChannel(title, message, click);
-    log(`已推送 → ${cfg.push.channel}`);
-  } catch (e) {
-    item.pushError = String(e.message ?? e);
-    log(`推送失败: ${item.pushError}`);
+  const failures = [];
+  for (const ch of enabledChannels()) {
+    try {
+      await pushChannel(ch, title, message, click);
+      log(`已推送 → ${ch}`);
+    } catch (e) {
+      const reason = String(e.message ?? e);
+      failures.push(`${ch}: ${reason}`);
+      log(`推送失败 [${ch}]: ${reason}`);
+    }
   }
+  if (failures.length > 0) item.pushError = failures.join(' | ');
 }
 
-async function pushChannel(title, message, click) {
+async function pushChannel(channel, title, message, click) {
   const timeout = { signal: AbortSignal.timeout(8000) };
-  const channel = cfg.push.channel ?? 'ntfy';
   if (channel === 'bark') {
     const base = cfg.push.bark?.url;
     if (!base) throw new Error('未配置 push.bark.url');
-    await fetch(base, { ...timeout, method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, body: message, url: click }) });
+    const resp = await fetch(base, { ...timeout, method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, body: message, url: click }) });
+    const body = await resp.json().catch(() => ({}));
+    // bark：code === 200 表示成功（其返回体为 {code, message, timestamp}）
+    if (!resp.ok || body.code !== 200) throw new Error(`bark 发送失败: ${body.message || `HTTP ${resp.status}`}`);
     return;
   }
   if (channel === 'serverchan') {
     const key = cfg.push.serverchan?.sendKey;
     if (!key) throw new Error('未配置 push.serverchan.sendKey');
     const desp = `${message}\n\n[👉 点击处理](${click})`;
-    await fetch(`https://sctapi.ftqq.com/${key}.send`, {
+    const resp = await fetch(`https://sctapi.ftqq.com/${key}.send`, {
       ...timeout, method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ title, desp }).toString(),
     });
+    const body = await resp.json().catch(() => ({}));
+    // Server酱：code === 0 表示发送成功；非 0 是错误（key 无效/超额等）
+    if (!resp.ok || body.code !== 0) throw new Error(`serverchan 发送失败: ${body.message || `HTTP ${resp.status}`}`);
     return;
   }
   if (channel === 'wecom') {
     const hook = cfg.push.wecom?.webhookUrl;
     if (!hook) throw new Error('未配置 push.wecom.webhookUrl');
     const content = `**${title}**\n> ${message.replace(/\n/g, '\n> ')}\n> [👉 点击处理](${click})`;
-    await fetch(hook, { ...timeout, method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ msgtype: 'markdown', markdown: { content } }) });
+    const resp = await fetch(hook, { ...timeout, method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ msgtype: 'markdown', markdown: { content } }) });
+    const body = await resp.json().catch(() => ({}));
+    // 企业微信：errcode === 0 表示成功
+    if (!resp.ok || body.errcode !== 0) throw new Error(`wecom 发送失败: ${body.errmsg || `HTTP ${resp.status}`}`);
     return;
   }
-  // 默认 ntfy。注意：发布到「根路径」并把 topic 放进 JSON body（ntfy.sh 实测
-  // 只有这种形式会解析 title/click 等字段；URL 带 topic 时 body 会被当纯文本）。
-  const ntfyUrl = cfg.push.ntfy?.url || 'https://ntfy.sh';
-  const topic = cfg.push.ntfy.topic;
-  if (!topic) throw new Error('未配置 push.ntfy.topic');
-  const resp = await fetch(`${ntfyUrl}/`, {
-    ...timeout, method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ topic, title, message, click, tags: ['dsh'], priority: 4 }),
-  });
-  if (!resp.ok) throw new Error(`ntfy HTTP ${resp.status}`);
+  if (channel === 'ntfy') {
+    // 注意：发布到「根路径」并把 topic 放进 JSON body（ntfy.sh 实测只有这种形式
+    // 会解析 title/click 等字段；URL 带 topic 时 body 会被当纯文本）。
+    const ntfyUrl = cfg.push.ntfy?.url || 'https://ntfy.sh';
+    const topic = cfg.push.ntfy.topic;
+    if (!topic) throw new Error('未配置 push.ntfy.topic');
+    const resp = await fetch(`${ntfyUrl}/`, {
+      ...timeout, method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic, title, message, click, tags: ['dsh'], priority: 4 }),
+    });
+    if (!resp.ok) throw new Error(`ntfy HTTP ${resp.status}`);
+    return;
+  }
+  throw new Error(`未知推送通道: ${channel}`);
 }
 
 /* ------------------------------------------------------------------ */
@@ -589,13 +613,22 @@ const server = createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && path === '/test') {
+    if (!(k !== null && safeEqual(k, KEY))) return json(401, { ok: false, message: '未授权' });
     const link = `${cfg.web.publicBaseUrl}/?k=${encodeURIComponent(KEY)}`;
-    try {
-      await pushChannel('🔔 DSH 手机桥 · 测试推送', '如果你能在手机上看到这条通知并点开链接，链路就通了。', link);
-      return json(200, { ok: true, message: '测试推送已发送', channel: cfg.push.channel ?? 'ntfy', link });
-    } catch (e) {
-      return json(500, { ok: false, message: String(e.message ?? e), channel: cfg.push.channel ?? 'ntfy' });
+    const results = [];
+    for (const ch of enabledChannels()) {
+      try {
+        await pushChannel(ch, '🔔 DSH 手机桥 · 测试推送', '如果你能在手机上看到这条通知并点开链接，链路就通了。', link);
+        log(`测试推送已发送 → ${ch}`);
+        results.push({ channel: ch, ok: true });
+      } catch (e) {
+        const message = String(e.message ?? e);
+        log(`测试推送失败 [${ch}]: ${message}`);
+        results.push({ channel: ch, ok: false, message });
+      }
     }
+    const allOk = results.length > 0 && results.every((r) => r.ok);
+    return json(allOk ? 200 : 500, { ok: allOk, channels: results, link });
   }
 
   const authed = k !== null && safeEqual(k, KEY);
@@ -679,8 +712,8 @@ server.listen(cfg.web.port, cfg.web.host, () => {
   log(` 手机访问地址   ${cfg.web.publicBaseUrl}/?k=${KEY}`);
   log(` 本机访问       http://${cfg.web.host}:${cfg.web.port}/?k=${KEY}`);
   log(` 事件流目标     ${cfg.dsh.baseUrl}`);
-  log(` 推送通道       ${cfg.push.enabled ? (cfg.push.channel ?? 'ntfy') : '关闭'}`);
-  if (cfg.push.channel === 'ntfy' && cfg.push.enabled) log(` ntfy topic     ${cfg.push.ntfy.url}/${cfg.push.ntfy.topic}`);
+  log(` 推送通道       ${cfg.push.enabled ? enabledChannels().join(', ') : '关闭'}`);
+  if (cfg.push.enabled && cfg.push.ntfy.topic) log(` ntfy topic     ${cfg.push.ntfy.url || 'https://ntfy.sh'}/${cfg.push.ntfy.topic}`);
   log(' 提示: 把 publicBaseUrl 改成手机可达的地址（如 Tailscale IP），');
   log('       并确保该端口对手机可达，推送里的链接才能打开。');
   log('======================================================');

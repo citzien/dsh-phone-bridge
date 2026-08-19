@@ -12,6 +12,7 @@
   "push": {
     "enabled": true,
     "channel": "ntfy",
+    "channels": ["ntfy"],
     "ntfy": { "url": "https://ntfy.sh", "topic": "" },
     "bark": { "url": "" },
     "serverchan": { "sendKey": "" },

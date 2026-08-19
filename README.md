@@ -60,7 +60,7 @@ node bridge.mjs
 | `web.host` / `web.port` | 批准页监听地址，默认 `0.0.0.0:3377` |
 | `web.publicBaseUrl` | 手机可达的对外地址（推送链接用），同一 Wi-Fi 填 `http://<电脑IP>:3377` |
 | `web.accessKey` | 访问密钥（页面与接口门禁），首次运行自动生成 |
-| `push.channel` | 推送通道：`ntfy` / `bark` / `serverchan` / `wecom` |
+| `push.channels` | 推送通道数组：`ntfy` / `bark` / `serverchan` / `wecom`，可同时启用多个（如 `["serverchan","ntfy"]`） |
 | `ttlMinutes` | 条目保留时长，默认 1440 分钟 |
 
 ## 🌍 让手机在任意网络也能访问
@@ -76,7 +76,7 @@ node bridge.mjs
 
 ## 📨 推送通道 Push channels
 
-改 `config.json` 的 `push.channel` 选择一个通道：
+改 `config.json` 的 `push.channels`（数组，**可同时启用多个、互不干扰**)；每个通道失败只记录日志、不影响其它通道。四个可选项：
 
 | channel | 说明 | 所需配置 |
 |---|---|---|
